@@ -4,7 +4,7 @@
     "version": "1.2.3",
     "author": "Hannes Buseyne",
     "description": "Automatically route tabs into dedicated, themed windows based on URL rules. Keep your work, research, and personal browsing in separate windows — always.",
-    "homepage_url": "https://github.com/buseynehannes/firefox-defenestrator",
+    "homepage_url": "https://github.com/buseynehannes/defenestrator",
     "permissions": [
         "tabs",
         "storage",
