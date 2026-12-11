@@ -1,9 +1,27 @@
 import { Builder } from 'selenium-webdriver';
-import { Driver as FirefoxDriver, Options, Context } from 'selenium-webdriver/firefox';
+import { Driver as FirefoxDriver, Options, Context, ServiceBuilder } from 'selenium-webdriver/firefox';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
-const EXTENSION_DIR = path.resolve(__dirname, '../..');
+const PROJECT_DIR = path.resolve(__dirname, '../..');
 const EXTENSION_GECKO_ID = 'defenestrator@hannesbuseyne.com';
+
+// Only the files the extension loads at runtime. installAddon() zips the whole directory and
+// sends it base64-encoded in a single JSON request, so pointing it at the repo root (with
+// node_modules and .git) produced a ~50MB payload that geckodriver intermittently failed to decode.
+const EXTENSION_FILES = ['manifest.json', 'dist', 'src/popup.html', 'src/options.html', 'icons', 'polyfill'];
+
+function stageExtension(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'defenestrator-ext-'));
+    for (const file of EXTENSION_FILES) {
+        fs.cpSync(path.join(PROJECT_DIR, file), path.join(dir, file), {
+            recursive: true,
+            filter: src => !src.endsWith('.map'),
+        });
+    }
+    return dir;
+}
 
 /**
  * Launches Firefox and loads the extension as a temporary add-on.
@@ -13,18 +31,23 @@ const EXTENSION_GECKO_ID = 'defenestrator@hannesbuseyne.com';
  */
 export async function launchFirefoxWithExtension(): Promise<FirefoxDriver> {
     const options = new Options();
-    options.addArguments('-remote-allow-system-access');
 
     if (process.env['CI']) {
         options.addArguments('--headless');
     }
 
+    // getExtensionBaseUrl() switches to the chrome context, which needs system access.
+    // Since geckodriver 0.37.1 this must be granted with geckodriver's own flag; passing
+    // Firefox's -remote-allow-system-access via capabilities is rejected.
+    const service = new ServiceBuilder().addArguments('--allow-system-access');
+
     const driver = (await new Builder()
         .forBrowser('firefox')
         .setFirefoxOptions(options)
+        .setFirefoxService(service)
         .build()) as FirefoxDriver;
 
-    await driver.installAddon(EXTENSION_DIR, true);
+    await driver.installAddon(stageExtension(), true);
 
     // Give the background script time to run its startup sequence
     await driver.sleep(1500);
@@ -81,7 +104,10 @@ export async function pauseExtension(
             version: '1.0',
             defaultWindowName: '[OTHER]',
             ignoredUrls: ['about:', 'moz-extension:', 'localhost'],
+            // A valid config needs at least one rule besides the default; this one never matches.
+            // (A default-only config fails to load, which leaves stale assignments in place.)
             specifications: [
+                { name: '[PAUSED]', matchUrls: ['defenestrator-paused.invalid'], sticky: false },
                 { name: '[OTHER]', matchUrls: [], sticky: false },
             ],
         }
