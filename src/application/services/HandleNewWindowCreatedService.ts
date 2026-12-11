@@ -14,7 +14,7 @@ export class HandleNewWindowCreatedService implements HandleNewWindowCreatedUseC
 
         this.logger.log(`[EVENT] New window ${windowId} created for specification "${specification.name}"`);
 
-        await this.windowRepository.openWindow(windowId, tab);
+        await this.windowRepository.openWindow(windowId, tab, specification.name);
 
         if (specification.theme) {
             await this.windowRepository.setTheme(windowId, specification.theme);

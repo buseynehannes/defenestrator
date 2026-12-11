@@ -53,10 +53,22 @@ export class FirefoxWindowRepository implements WindowRepository {
 
     async getAllWindows(): Promise<Window[]> {
         await this.ensureMapLoaded();
-        const windows = await browser.windows.getAll({});
+        // Only regular browser windows: popups (OAuth, extension popups) and devtools are never managed
+        const windows = await browser.windows.getAll({windowTypes: ['normal']});
         return Promise.all(
             windows.map(window => this.getWindow(window.id as number))
         );
+    }
+
+    async getLiveWindowIds(): Promise<Set<WindowId>> {
+        await this.ensureMapLoaded();
+        const windows = await browser.windows.getAll({});
+        const live = new Set<WindowId>();
+        for (const window of windows) {
+            const windowId = this.windowIdMap.get(window.id as number);
+            if (windowId) live.add(windowId);
+        }
+        return live;
     }
 
     async getWindow(firefoxWindowId: number): Promise<Window> {
@@ -83,29 +95,27 @@ export class FirefoxWindowRepository implements WindowRepository {
         return this.getWindow(firefoxId);
     }
 
-    async openWindow(windowId: WindowId, tab: Tab): Promise<void> {
+    async openWindow(windowId: WindowId, tab: Tab, titlePrefix: string): Promise<void> {
+        await this.ensureMapLoaded();
         this.logger.log(`[WINDOW] Opening new window for domain ID ${windowId}, moving tab ${tab.id} into it`);
-        const newWindow = await browser.windows.create({});
+        // Creating the window *around* the tab avoids a throwaway new-tab page, and setting the
+        // title preface at creation means window managers (AeroSpace) see the final title right away.
+        const newWindow = await browser.windows.create({ tabId: tab.id, titlePreface: titlePrefix, focused: true });
         const firefoxId = newWindow.id as number;
         this.windowIdMap.set(firefoxId, windowId);
         await this.persistMap();
-        const movedTabs = await browser.tabs.move(tab.id, { windowId: firefoxId, index: -1 });
-        const movedTab = Array.isArray(movedTabs) ? movedTabs[0] : movedTabs;
-        // Close the blank tab Firefox opens automatically
-        const blankTabs = newWindow.tabs?.filter(t => t.url === 'about:blank') ?? [];
-        for (const blankTab of blankTabs) {
-            await browser.tabs.remove(blankTab.id as number);
-        }
-        if (movedTab?.id !== undefined) {
-            await browser.tabs.update(movedTab.id, { active: true });
-            await browser.windows.update(firefoxId, { focused: true });
-        }
     }
 
-    async setTheme(windowId: WindowId, theme: Theme): Promise<void> {
+    async setTheme(windowId: WindowId, theme: Theme | undefined): Promise<void> {
+        await this.ensureMapLoaded();
         const firefoxId = this.getFirefoxId(windowId);
         if (firefoxId === undefined) {
             this.logger.error(`[WINDOW] Cannot set theme: unknown windowId ${windowId}`);
+            return;
+        }
+        if (!theme) {
+            this.logger.log(`[WINDOW] Resetting theme for window ${windowId} (Firefox ID: ${firefoxId})`);
+            await browser.theme.reset(firefoxId);
             return;
         }
         this.logger.log(`[WINDOW] Setting theme for window ${windowId} (Firefox ID: ${firefoxId})`);
@@ -118,6 +128,7 @@ export class FirefoxWindowRepository implements WindowRepository {
     }
 
     async setTitlePrefix(windowId: WindowId, prefix: string): Promise<void> {
+        await this.ensureMapLoaded();
         const firefoxId = this.getFirefoxId(windowId);
         if (firefoxId === undefined) {
             this.logger.error(`[WINDOW] Cannot set title prefix: unknown windowId ${windowId}`);
@@ -128,6 +139,7 @@ export class FirefoxWindowRepository implements WindowRepository {
     }
 
     async moveTab(tab: Tab, toWindowId: WindowId): Promise<void> {
+        await this.ensureMapLoaded();
         const firefoxId = this.getFirefoxId(toWindowId);
         if (firefoxId === undefined) {
             this.logger.error(`[WINDOW] Cannot move tab: unknown windowId ${toWindowId}`);
@@ -143,6 +155,7 @@ export class FirefoxWindowRepository implements WindowRepository {
     }
 
     async closeWindow(windowId: WindowId): Promise<void> {
+        await this.ensureMapLoaded();
         const firefoxId = this.getFirefoxId(windowId);
         if (firefoxId === undefined) {
             this.logger.error(`[WINDOW] Cannot close window: unknown windowId ${windowId}`);
@@ -154,13 +167,20 @@ export class FirefoxWindowRepository implements WindowRepository {
         } catch (e) {
             this.logger.log(`[WINDOW] Window ${windowId} (Firefox ID: ${firefoxId}) was already closed, ignoring`);
         }
-        this.windowIdMap.delete(firefoxId);
-        await this.persistMap();
+        // Deliberately keep the mapping: the windows.onRemoved handler still needs to resolve this
+        // window to clear its spec assignment, and calls forgetWindow() afterwards.
     }
 
     async resolveWindowId(firefoxWindowId: number): Promise<WindowId | null> {
         await this.ensureMapLoaded();
         return this.windowIdMap.get(firefoxWindowId) ?? null;
+    }
+
+    async forgetWindow(firefoxWindowId: number): Promise<void> {
+        await this.ensureMapLoaded();
+        if (this.windowIdMap.delete(firefoxWindowId)) {
+            await this.persistMap();
+        }
     }
 }
 

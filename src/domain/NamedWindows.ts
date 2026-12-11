@@ -9,6 +9,7 @@
  */
 
 import type {Window} from "./windows/Window";
+import {createWindow} from "./windows/Window";
 import type {Tab} from "./windows/Tab";
 import type {WindowId, WindowName} from "./WindowName";
 import {generateWindowId} from "./WindowName";
@@ -84,6 +85,18 @@ export interface NamedWindows {
      * @returns The updated aggregate with the assignment cleared
      */
     clearWindow(windowId: WindowId): NamedWindows;
+
+    /**
+     * Drop every assignment whose window is not in the given set of live windows.
+     * Self-heals the aggregate when a window-closed event was missed, so a spec never stays
+     * bound to a window that no longer exists.
+     */
+    retainWindows(aliveWindowIds: ReadonlySet<WindowId>): NamedWindows;
+
+    /**
+     * The current WindowId -> WindowName assignments.
+     */
+    getAssignments(): ReadonlyMap<WindowId, WindowName>;
 }
 
 export function createNamedWindows(
@@ -215,7 +228,19 @@ export function createNamedWindows(
             }
             const newMap = new Map(windowIdMap);
             newMap.delete(windowId);
-            return createNamedWindows(prioritizedSpecs, newMap);
+            return createNamedWindows(prioritizedSpecs, newMap, false, [...pendingEvents]);
+        },
+
+        retainWindows(aliveWindowIds: ReadonlySet<WindowId>): NamedWindows {
+            const newMap = new Map([...windowIdMap].filter(([wId]) => aliveWindowIds.has(wId)));
+            if (newMap.size === windowIdMap.size) {
+                return this;
+            }
+            return createNamedWindows(prioritizedSpecs, newMap, false, [...pendingEvents]);
+        },
+
+        getAssignments(): ReadonlyMap<WindowId, WindowName> {
+            return new Map(windowIdMap);
         }
     };
 }
@@ -226,22 +251,45 @@ export function createNamedWindows(
  * Assigns a WindowId (UUID) early to enable domain events
  * Processes all tabs from unclassified windows to ensure they are assigned to specifications
  *
+ * Globally ignored tabs (new tab pages, about:, extension pages, ...) are left out of the
+ * classification: they neither prevent a window from matching a spec, nor get moved around.
+ *
  * @param prioritizedSpecs The prioritized set of window specifications
  * @param windows The windows to classify
+ * @param existingAssignments Assignments to keep (e.g. from before a configuration change). Entries for
+ *                            windows not in `windows`, or for specs that no longer exist, are dropped.
  * @returns A NamedWindows aggregate with windows assigned to their matching specifications
  */
 export function nameWindows(
     prioritizedSpecs: PrioritizedNamedWindowSpecifications,
-    windows: readonly Window[]
+    windows: readonly Window[],
+    existingAssignments: ReadonlyMap<WindowId, WindowName> = new Map()
 ): NamedWindows {
     const windowIdMap = new Map<WindowId, WindowName>();
     const unclassifiedWindows = new Set(windows);
+    const assignedNames = new Set<WindowName>();
 
-    // Classify windows by specifications
+    // Keep existing assignments for windows and specs that still exist
+    for (const window of windows) {
+        const name = existingAssignments.get(window.id);
+        if (!name || assignedNames.has(name) || !prioritizedSpecs.getSpecificationByName(name)) continue;
+        windowIdMap.set(window.id, name);
+        assignedNames.add(name);
+        unclassifiedWindows.delete(window);
+    }
+
+    const isIgnored = (tab: Tab) => prioritizedSpecs.globalIgnoredUrls.isIgnored(tab);
+
+    // Classify the remaining windows by specification, leaving globally ignored tabs out
     for (const spec of prioritizedSpecs.specifications) {
+        if (assignedNames.has(spec.name)) continue;
         for (const window of unclassifiedWindows) {
-            if (spec.isSatisfiedByWindow(window)) {
+            const relevantTabs = window.tabs.filter(tab => !isIgnored(tab));
+            // A window with only ignored tabs carries no signal, so only the default spec may claim it
+            if (relevantTabs.length === 0 && !spec.isDefault) continue;
+            if (spec.isSatisfiedByWindow(createWindow(window.id, relevantTabs))) {
                 windowIdMap.set(window.id, spec.name);
+                assignedNames.add(spec.name);
                 unclassifiedWindows.delete(window);
                 break;
             }
@@ -251,10 +299,10 @@ export function nameWindows(
     // Create the initial aggregate with classified windows, emitting WindowSpecAssignedEvents
     let namedWindows = createNamedWindows(prioritizedSpecs, windowIdMap, true);
 
-    // Process all tabs from unclassified windows
+    // Route the non-ignored tabs of unclassified windows
     for (const window of unclassifiedWindows) {
         for (const tab of window.tabs) {
-            namedWindows = namedWindows.updateTab(tab, window.id, {checkGlobalIgnoredUrls: false});
+            namedWindows = namedWindows.updateTab(tab, window.id);
         }
     }
 

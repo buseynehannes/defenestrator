@@ -22,12 +22,12 @@ describe('HandleWindowSpecAssignedService', () => {
         expect(windowRepo.setTheme).toHaveBeenCalledWith(windowId('win-a'), emailSpec.theme);
     });
 
-    it('does not set the theme when the specification has none', async () => {
+    it('resets the theme when the specification has none, clearing a theme left by a previous spec', async () => {
         const event = createWindowSpecAssignedEvent(windowId('win-a'), defaultSpec);
         const windowRepo = makeWindowRepository();
 
         await new HandleWindowSpecAssignedService(windowRepo, makeLogger()).execute(event);
 
-        expect(windowRepo.setTheme).not.toHaveBeenCalled();
+        expect(windowRepo.setTheme).toHaveBeenCalledWith(windowId('win-a'), undefined);
     });
 });

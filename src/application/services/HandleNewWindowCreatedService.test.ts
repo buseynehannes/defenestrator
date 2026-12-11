@@ -11,7 +11,7 @@ describe('HandleNewWindowCreatedService', () => {
 
         await new HandleNewWindowCreatedService(windowRepo, makeLogger()).execute(event);
 
-        expect(windowRepo.openWindow).toHaveBeenCalledWith(windowId('win-a'), t);
+        expect(windowRepo.openWindow).toHaveBeenCalledWith(windowId("win-a"), t, emailSpec.name);
         expect(windowRepo.setTitlePrefix).toHaveBeenCalledWith(windowId('win-a'), emailSpec.name);
     });
 

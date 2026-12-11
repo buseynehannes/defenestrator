@@ -18,12 +18,12 @@ export class RestoreNamedWindowsService implements RestoreNamedWindowsUseCase {
         private readonly logger: Logger
     ) {}
 
-    async execute(): Promise<void> {
+    async execute(options?: { reconcile?: boolean }): Promise<void> {
         try {
             this.logger.log('[STARTUP] Restoring window specifications...');
 
             const existing = await this.namedWindowsRepository.get();
-            if (existing) {
+            if (existing && !options?.reconcile) {
                 this.logger.log('[STARTUP] NamedWindows already initialized, skipping restoration');
                 return;
             }
@@ -40,7 +40,8 @@ export class RestoreNamedWindowsService implements RestoreNamedWindowsUseCase {
             const windows = await this.windowRepository.getAllWindows();
 
             // Create a NamedWindows aggregate from the windows
-            const namedWindows = nameWindows(prioritizedSpecs, windows);
+            // (keeping still-valid assignments, so a config change doesn't reshuffle every window)
+            const namedWindows = nameWindows(prioritizedSpecs, windows, existing?.getAssignments());
 
             // Save the NamedWindows aggregate
             await this.namedWindowsRepository.save(namedWindows);
