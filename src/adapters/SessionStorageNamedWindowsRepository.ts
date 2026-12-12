@@ -38,9 +38,18 @@ export class SessionStorageNamedWindowsRepository implements NamedWindowsReposit
             return null;
         }
 
-        const windowIdMap = new Map<WindowId, WindowName>(
-            Object.entries(raw).map(([k, v]) => [k as WindowId, v as WindowName])
-        );
+        // Drop assignments to specs that no longer exist (renamed/deleted in the options page)
+        // instead of letting the aggregate constructor throw and break every event until a restart.
+        const windowIdMap = new Map<WindowId, WindowName>();
+        const seenNames = new Set<string>();
+        for (const [windowId, name] of Object.entries(raw)) {
+            if (!specs.getSpecificationByName(name as WindowName) || seenNames.has(name)) {
+                this.logger.log(`[NAMED_WINDOWS] Dropping stale assignment ${windowId} -> "${name}"`);
+                continue;
+            }
+            seenNames.add(name);
+            windowIdMap.set(windowId as WindowId, name as WindowName);
+        }
 
         this.logger.log('[NAMED_WINDOWS] Getting aggregate — initialized');
         return createNamedWindows(specs, windowIdMap);

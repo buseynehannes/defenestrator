@@ -15,7 +15,11 @@ export class HandleTabMovedService implements HandleTabMovedUseCase {
         this.logger.log(`[EVENT] Tab ${tab.id} moved from ${fromWindowId} to ${toWindowId}`);
 
         const fromWindow = await this.windowRepository.getWindowByDomainId(fromWindowId);
-        const isOnlyTab = fromWindow !== null && fromWindow.tabs.length === 1;
+        // Only close the source window if the tab being moved is literally its last tab —
+        // a length check alone would close a window holding some *other* tab after a stale event.
+        const isOnlyTab = fromWindow !== null
+            && fromWindow.tabs.length === 1
+            && fromWindow.tabs[0]!.id === tab.id;
 
         await this.windowRepository.moveTab(tab, toWindowId);
         this.logger.log(`[EVENT] Tab ${tab.id} moved`);

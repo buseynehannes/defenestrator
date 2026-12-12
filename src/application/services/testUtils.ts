@@ -47,6 +47,8 @@ export function makeNamedWindows(overrides: Partial<NamedWindows> = {}): NamedWi
         updateTab: vi.fn().mockReturnThis(),
         moveTab: vi.fn().mockReturnThis(),
         clearWindow: vi.fn().mockReturnThis(),
+        retainWindows: vi.fn().mockReturnThis(),
+        getAssignments: vi.fn().mockReturnValue(new Map()),
         ...overrides,
     };
 }
@@ -71,6 +73,8 @@ export function makeWindowRepository(overrides: Partial<WindowRepository> = {}):
         moveTab: vi.fn().mockResolvedValue(undefined),
         closeWindow: vi.fn().mockResolvedValue(undefined),
         resolveWindowId: vi.fn().mockResolvedValue(null),
+        getLiveWindowIds: vi.fn().mockResolvedValue(new Set()),
+        forgetWindow: vi.fn().mockResolvedValue(undefined),
         ...overrides,
     } as WindowRepository;
 }

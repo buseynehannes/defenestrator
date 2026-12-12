@@ -23,7 +23,7 @@ const windowRepository = new FirefoxWindowRepository(logger);
 const prioritizedSpecsRepository = new ConfigurationPrioritizedNamedWindowSpecificationsRepository(logger);
 const namedWindowsRepository = new SessionStorageNamedWindowsRepository(prioritizedSpecsRepository, logger);
 
-const updateTabService = new UpdateTabService(namedWindowsRepository, logger);
+const updateTabService = new UpdateTabService(namedWindowsRepository, windowRepository, logger);
 const restoreNamedWindowsService = new RestoreNamedWindowsService(windowRepository, prioritizedSpecsRepository, namedWindowsRepository, logger);
 
 const handleTabMovedService = new HandleTabMovedService(windowRepository, logger);
@@ -90,72 +90,87 @@ enqueue(startup);
 
 // --- BROWSER EVENT LISTENERS ---
 
-// Listen for configuration changes from the options page — clear and re-restore windows
+// Listen for configuration changes from the options page (or a sticky toggle).
+// Reconcile rather than wipe: windows keep their assignment when it is still valid, so
+// toggling sticky or editing a rule doesn't reshuffle every window.
 browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local' && changes.defenestrator_config) {
-        logger.log('[CONFIG] Configuration changed, re-restoring windows...');
+        logger.log('[CONFIG] Configuration changed, reconciling windows...');
         enqueue(async () => {
-            await namedWindowsRepository.clear();
-            await startup();
+            try {
+                await restoreNamedWindowsService.execute({reconcile: true});
+            } catch (e) {
+                logger.error('[CONFIG] Error reconciling windows:', e);
+            }
         });
     }
 });
 
-// Handle tab updates - when URL changes
-browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.url && tab.windowId !== undefined) {
-        enqueue(async () => {
-            try {
-                const window = await windowRepository.getWindow(tab.windowId!);
-                const browserTab = createTab(createTabId(tabId), changeInfo.url!);
-                await updateTabService.execute(browserTab, window.id);
-            } catch (e) {
-                logger.error('[TAB] Error handling tab update:', e);
-            }
-        });
+/**
+ * Route a tab to the window it belongs in.
+ *
+ * Events are queued, so by the time this runs the tab may have navigated further, moved to
+ * another window (possibly by us), or been closed. Always re-read the live tab instead of trusting
+ * the data captured when the event fired.
+ */
+async function routeTab(tabId: number, context: string, fetchTab = () => browser.tabs.get(tabId)): Promise<void> {
+    let tab;
+    try {
+        tab = await fetchTab();
+    } catch {
+        logger.log(`[TAB] ${context}: tab ${tabId} no longer exists, skipping`);
+        return;
     }
+    if (!tab.url || tab.url === "about:blank" || tab.windowId === undefined || tab.incognito) return;
+
+    const firefoxWindow = await browser.windows.get(tab.windowId);
+    if (firefoxWindow.type !== 'normal') {
+        // Never pull tabs out of popups (OAuth/login flows, extension popups) or devtools windows
+        return;
+    }
+
+    const window = await windowRepository.getWindow(tab.windowId);
+    await updateTabService.execute(createTab(createTabId(tabId), tab.url), window.id);
+}
+
+function enqueueRouteTab(tabId: number, context: string, fetchTab?: () => ReturnType<typeof browser.tabs.get>): void {
+    enqueue(async () => {
+        try {
+            await routeTab(tabId, context, fetchTab);
+        } catch (e) {
+            logger.error(`[TAB] Error handling ${context}:`, e);
+        }
+    });
+}
+
+// Handle tab updates - when URL changes
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url) enqueueRouteTab(tabId, 'tab update');
 });
 
 // Handle tab creation - new tabs
 browser.tabs.onCreated.addListener((tab) => {
-    if (tab.url && tab.url !== "about:blank" && tab.id !== undefined && tab.windowId !== undefined) {
-        enqueue(async () => {
-            try {
-                const window = await windowRepository.getWindow(tab.windowId!);
-                const browserTab = createTab(createTabId(tab.id!), tab.url!);
-                await updateTabService.execute(browserTab, window.id);
-            } catch (e) {
-                logger.error('[TAB] Error handling tab creation:', e);
-            }
-        });
-    }
+    if (tab.url && tab.url !== "about:blank" && tab.id !== undefined) enqueueRouteTab(tab.id, 'tab creation');
 });
 
-
 // Handle tab attached to a window (dragged into an existing window or out to a new one)
-browser.tabs.onAttached.addListener((tabId, attachInfo) => {
-    enqueue(async () => {
-        try {
-            // Retrying fetching the tab because sometimes this triggers too soon.
-            const tab = await retry(() => browser.tabs.get(tabId));
-            if (!tab.url || tab.url === "about:blank") return;
-            const window = await windowRepository.getWindow(attachInfo.newWindowId);
-            const browserTab = createTab(createTabId(tabId), tab.url);
-            await updateTabService.execute(browserTab, window.id);
-        } catch (e) {
-            logger.error('[TAB] Error handling tab attach:', e);
-        }
-    });
+browser.tabs.onAttached.addListener((tabId) => {
+    // Retrying fetching the tab because sometimes this triggers too soon.
+    enqueueRouteTab(tabId, 'tab attach', () => retry(() => browser.tabs.get(tabId)));
 });
 
 // Handle window closes — clear the assignment so the spec can be re-used
 browser.windows.onRemoved.addListener((firefoxWindowId) => {
     enqueue(async () => {
-        const windowId = await windowRepository.resolveWindowId(firefoxWindowId);
-        if (windowId) {
-            await closeWindowService.execute(windowId).catch(e => {
-                logger.error('[WINDOW] Error handling window close:', e);
-            });
+        try {
+            const windowId = await windowRepository.resolveWindowId(firefoxWindowId);
+            if (windowId) {
+                await closeWindowService.execute(windowId);
+            }
+        } catch (e) {
+            logger.error('[WINDOW] Error handling window close:', e);
+        } finally {
+            await windowRepository.forgetWindow(firefoxWindowId);
         }
     });
 });

@@ -25,14 +25,20 @@ export interface WindowRepository {
     getWindowByDomainId(windowId: WindowId): Promise<Window | null>;
 
     /**
-     * Open a new browser window containing the given tab, registered under the given WindowId
+     * Get the domain WindowIds of every tracked window that is still open.
      */
-    openWindow(windowId: WindowId, tab: Tab): Promise<void>;
+    getLiveWindowIds(): Promise<Set<WindowId>>;
 
     /**
-     * Apply a theme (toolbar colors) to a window
+     * Open a new browser window containing the given tab, registered under the given WindowId.
+     * The title prefix is applied at creation time so window managers see it immediately.
      */
-    setTheme(windowId: WindowId, theme: Theme): Promise<void>;
+    openWindow(windowId: WindowId, tab: Tab, titlePrefix: string): Promise<void>;
+
+    /**
+     * Apply a theme (toolbar colors) to a window, or reset it to the browser theme when undefined
+     */
+    setTheme(windowId: WindowId, theme: Theme | undefined): Promise<void>;
 
     /**
      * Set the title prefix shown in the window title bar
@@ -54,5 +60,10 @@ export interface WindowRepository {
      * Returns null if the window is not tracked.
      */
     resolveWindowId(firefoxWindowId: number): Promise<WindowId | null>;
+
+    /**
+     * Stop tracking a Firefox window (call after it has been closed and its assignment cleared).
+     */
+    forgetWindow(firefoxWindowId: number): Promise<void>;
 }
 

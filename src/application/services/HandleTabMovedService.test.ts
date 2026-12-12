@@ -53,3 +53,19 @@ describe('HandleTabMovedService', () => {
         expect(windowRepo.closeWindow).not.toHaveBeenCalled();
     });
 });
+
+describe('HandleTabMovedService — stale events', () => {
+    it('does not close the source window when its single remaining tab is a different tab', async () => {
+        // The event's tab already left win-a (e.g. a duplicate event); win-a now only holds tab 2
+        const t = tab(1, 'https://mail.google.com/inbox');
+        const fromWin = createWindow(windowId('win-a'), [tab(2, 'https://example.com')]);
+        const event = createTabMovedEvent(t, windowId('win-a'), windowId('win-b'));
+        const windowRepo = makeWindowRepository({
+            getWindowByDomainId: vi.fn().mockResolvedValue(fromWin),
+        });
+
+        await new HandleTabMovedService(windowRepo, makeLogger()).execute(event);
+
+        expect(windowRepo.closeWindow).not.toHaveBeenCalled();
+    });
+});

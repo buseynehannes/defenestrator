@@ -247,3 +247,65 @@ describe('nameWindows', () => {
 
 
 
+describe('retainWindows', () => {
+    it('drops assignments whose window is no longer alive', () => {
+        const nw = createNamedWindows(prioritizedSpecs, new Map([[WIN_A, emailSpec.name], [WIN_B, defaultSpec.name]]));
+        const result = nw.retainWindows(new Set([WIN_B]));
+        expect(result.getWindowId(emailSpec)).toBeNull();
+        expect(result.getWindowId(defaultSpec)).toBe(WIN_B);
+    });
+
+    it('returns the same aggregate when every window is alive', () => {
+        const nw = createNamedWindows(prioritizedSpecs, new Map([[WIN_A, emailSpec.name]]));
+        expect(nw.retainWindows(new Set([WIN_A]))).toBe(nw);
+    });
+
+    it('after pruning a dead window, a matching tab opens a new window instead of moving to the dead one', () => {
+        const nw = createNamedWindows(prioritizedSpecs, new Map([[WIN_A, emailSpec.name], [WIN_B, defaultSpec.name]]))
+            .retainWindows(new Set([WIN_B]));
+        const result = nw.updateTab(tab(1, 'https://mail.google.com/inbox'), WIN_B);
+        expect(result.getEvents().map(e => e.type)).toEqual(['NEW_WINDOW_CREATED']);
+    });
+});
+
+describe('nameWindows with ignored tabs and existing assignments', () => {
+    it('classifies a rule window that also contains globally ignored tabs (e.g. a new tab page)', () => {
+        const emailWindow = createWindow(WIN_A, [tab(1, 'https://mail.google.com/inbox'), tab(2, 'about:newtab')]);
+        const result = nameWindows(prioritizedSpecs, [emailWindow]);
+        expect(result.getWindowId(emailSpec)).toBe(WIN_A);
+        expect(result.getEvents().map(e => e.type)).toEqual(['WINDOW_SPEC_ASSIGNED']);
+    });
+
+    it('does not classify a window with only ignored tabs as a rule window', () => {
+        const blankWindow = createWindow(WIN_A, [tab(1, 'about:newtab')]);
+        const emailWindow = createWindow(WIN_B, [tab(2, 'https://mail.google.com/inbox')]);
+        const result = nameWindows(prioritizedSpecs, [blankWindow, emailWindow]);
+        expect(result.getWindowId(emailSpec)).toBe(WIN_B);
+    });
+
+    it('does not move globally ignored tabs out of unclassified windows', () => {
+        const WIN_C = windowId('win-c');
+        const emailWindow = createWindow(WIN_A, [tab(1, 'https://mail.google.com/inbox')]);
+        const defaultWindow = createWindow(WIN_B, [tab(2, 'https://example.com')]);
+        const extraWindow = createWindow(WIN_C, [tab(3, 'about:addons')]);
+        const result = nameWindows(prioritizedSpecs, [emailWindow, defaultWindow, extraWindow]);
+        expect(result.getEvents().map(e => e.type)).not.toContain('TAB_MOVED');
+    });
+
+    it('keeps existing assignments for live windows instead of reclassifying them', () => {
+        // WIN_A only holds a non-email tab, but it was already the email window (e.g. sticky was just toggled off)
+        const winA = createWindow(WIN_A, [tab(1, 'https://example.com')]);
+        const winB = createWindow(WIN_B, [tab(2, 'https://example.org')]);
+        const result = nameWindows(prioritizedSpecs, [winA, winB], new Map([[WIN_A, emailSpec.name]]));
+        expect(result.getWindowId(emailSpec)).toBe(WIN_A);
+        expect(result.getWindowId(defaultSpec)).toBe(WIN_B);
+        expect(result.getEvents().map(e => e.type)).toEqual(['WINDOW_SPEC_ASSIGNED', 'WINDOW_SPEC_ASSIGNED']);
+    });
+
+    it('ignores existing assignments for windows that no longer exist or specs that were removed', () => {
+        const winB = createWindow(WIN_B, [tab(2, 'https://mail.google.com/inbox')]);
+        const existing = new Map([[WIN_A, emailSpec.name], [WIN_B, '[GONE]' as WindowName]]);
+        const result = nameWindows(prioritizedSpecs, [winB], existing);
+        expect(result.getWindowId(emailSpec)).toBe(WIN_B);
+    });
+});

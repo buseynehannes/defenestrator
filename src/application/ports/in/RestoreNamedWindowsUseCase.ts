@@ -5,8 +5,12 @@
 
 export interface RestoreNamedWindowsUseCase {
     /**
-     * Execute the use case to restore named windows from browser windows
+     * Execute the use case to restore named windows from browser windows.
+     *
+     * By default this is a no-op when the aggregate is already initialized. With `reconcile`
+     * (used after a configuration change), existing assignments that are still valid are kept,
+     * themes/titles are re-applied, and only unassigned windows are classified.
      */
-    execute(): Promise<void>;
+    execute(options?: { reconcile?: boolean }): Promise<void>;
 }
 

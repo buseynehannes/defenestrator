@@ -14,9 +14,8 @@ export class HandleWindowSpecAssignedService implements HandleWindowSpecAssigned
 
         this.logger.log(`[EVENT] Window ${windowId} assigned to specification "${specification.name}"`);
 
-        if (specification.theme) {
-            await this.windowRepository.setTheme(windowId, specification.theme);
-        }
+        // Always apply: resets a theme left behind by a previous spec when this one has none
+        await this.windowRepository.setTheme(windowId, specification.theme);
 
         await this.windowRepository.setTitlePrefix(windowId, specification.name);
     }

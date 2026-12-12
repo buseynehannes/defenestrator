@@ -57,3 +57,26 @@ describe('RestoreNamedWindowsService', () => {
     });
 });
 
+
+describe('RestoreNamedWindowsService — reconcile', () => {
+    it('keeps existing valid assignments and re-applies them', async () => {
+        const { createNamedWindows } = await import('../../domain/NamedWindows');
+        const { prioritizedSpecs, defaultSpec } = await import('./testUtils');
+        // win-a is the [EMAIL] window but currently only holds a non-email tab
+        const existing = createNamedWindows(prioritizedSpecs, new Map([[windowId('win-a'), emailSpec.name]]));
+        const wins = [
+            createWindow(windowId('win-a'), [tab(1, 'https://example.com')]),
+            createWindow(windowId('win-b'), [tab(2, 'https://example.org')]),
+        ];
+        const namedWindowsRepo = makeNamedWindowsRepository(existing);
+        const windowRepo = makeWindowRepository({ getAllWindows: vi.fn().mockResolvedValue(wins) });
+        const service = new RestoreNamedWindowsService(windowRepo, makeSpecsRepository(), namedWindowsRepo, makeLogger());
+
+        await service.execute({ reconcile: true });
+
+        const saved: NamedWindows = (namedWindowsRepo.save as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+        expect(saved.getWindowId(emailSpec)).toBe(windowId('win-a'));
+        expect(saved.getWindowId(defaultSpec)).toBe(windowId('win-b'));
+        expect(saved.getEvents().map(e => e.type)).toEqual(['WINDOW_SPEC_ASSIGNED', 'WINDOW_SPEC_ASSIGNED']);
+    });
+});
